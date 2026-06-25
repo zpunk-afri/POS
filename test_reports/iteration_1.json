@@ -1,0 +1,51 @@
+{
+  "summary": "SmartPOS MVP backend + frontend e2e tested. Backend: 28/28 pytest tests pass after a minor key-name accommodation (envelope, auth login/PIN/refresh-rotation+REFRESH_REUSED, logout AUTH_REVOKED, products(20)/categories(6)/search/barcode, shift open idempotent + close variance, sales create with PPN 11% + change + receipt_no, X-Request-Id idempotent replay, IDEMPOTENCY_REQUIRED/PAYMENT_INSUFFICIENT/SHIFT_NOT_OPEN, sales list+get, /payments/qris stub, /sync/push synced+duplicate, /reports/sales/summary). Frontend: login auto-fills maya/Cashier123!, navigates to dashboard; Kasir grid + categories + search + add-to-cart (subtotal 89.000 → PPN 9.790 → total 98.790 verified); hold→resume restores cart; Bayar sheet renders Tunai/QRIS/Split, quick-amount chips and numpad; confirming Tunai creates sale and shows receipt modal with receipt_no (TRX-20260625-…), subtotal/PPN/total/CASH/kembalian; Riwayat lists prior transactions; /shift route shows SHIFT AKTIF card + close form. Two real UI bugs found (see below).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/reports/sales/summary", "issue": "Spec field `count` is exposed as `sales_today_count` in payload; rename for consistency with spec (or document deviation). All other fields present."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Dashboard › Terlaris Hari Ini (top_products card)", "issue": "Product names render vertically (one character per line) because the right column is too narrow when rendered next to the Aksi Cepat column. See /app/frontend/app/(tabs)/dashboard.tsx — adjust flex-basis / minWidth or wrap product name with numberOfLines/ellipsizeMode and increase column width on 390px viewport.", "testID": "top-products", "priority": "MEDIUM"},
+      {"component": "Payment sheet › Konfirmasi Pembayaran button", "issue": "On a 390x844 viewport the bottom-sheet content (header + Tunai/QRIS/Split tabs + amount + quick-amounts + numpad + kembalian + Konfirmasi) exceeds the visible area; the Konfirmasi button sits below the fold and is not reachable without scrolling inside the sheet. Make the sheet body ScrollView-scrollable or pin Konfirmasi at the bottom with safe-area inset. See sales.tsx PaymentSheet component.", "testID": "payment-confirm-btn", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Login (split layout)", "issues": ["Brand mark renders as a Z character/letter inside a rounded square rather than an eAZE logo glyph — verify intended brand mark."]},
+      {"screen": "Bottom tab bar", "issues": ["Tab items have no testID props on the Tabs.Screen labels (tabBarTestID/testID) which makes programmatic tab navigation by selector unreliable; add testIDs like tab-kasir / tab-dashboard / tab-history / tab-shift."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/conftest.py",
+    "/app/backend/tests/test_smartpos_backend.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "Fix Dashboard `top-products` text wrapping so product names display on one line (or wrap with numberOfLines={1}) and widen the column on narrow viewports.",
+    "Make the PaymentSheet body scrollable on small viewports OR pin the Konfirmasi button to the bottom — currently it is below the fold on 390x844 and cannot be clicked without scrolling.",
+    "Optional: rename DashboardService summary field `sales_today_count` → `count` to match spec, or update spec documentation.",
+    "Optional: add tabBarTestID / testID to bottom Tab items so navigation can be tested by selector.",
+    "Verify the login-screen brand mark (currently shows a `Z` glyph instead of an eAZE logo)."
+  ],
+  "critical_code_review_comments": [
+    "Auth flows: refresh rotation + reuse detection (REFRESH_REUSED) and logout blacklist (AUTH_REVOKED) both work end-to-end as specified.",
+    "Sales: PPN exclusive maths verified (89.000 + 9.790 = 98.790; 28.000 + 3.080 = 31.080), change_amount + receipt_no returned, X-Request-Id idempotency replay returns same sale id.",
+    "Idempotency error handling correct: missing X-Request-Id → 400 IDEMPOTENCY_REQUIRED; insufficient payment → 400 PAYMENT_INSUFFICIENT; bogus shift_id → 400 SHIFT_NOT_OPEN.",
+    "Envelope shape consistent on success (success/data/meta/message/request_id) and error (success/error.code/error.message).",
+    "Frontend correctly uses EXPO_PUBLIC_BACKEND_URL; no hardcoded localhost found in the flows exercised."
+  ],
+  "updated_files": [
+    "/app/backend/tests/__init__.py (new)",
+    "/app/backend/tests/conftest.py (new)",
+    "/app/backend/tests/test_smartpos_backend.py (new)"
+  ],
+  "success_rate": {"backend": "100% (28/28)", "frontend": "~85% (login, dashboard, kasir, cart, hold/resume, pay, receipt, history, shift all work; 2 UI bugs)"},
+  "seed_data_creation": "None created; used existing seed (maya, budi, admin) and live POS transactions (5 today totaling Rp 321.900) generated during testing.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend storage = PostgreSQL (not Mongo); tests use EXPO_PUBLIC_BACKEND_URL from /app/frontend/.env. PaymentSheet Konfirmasi button is below the fold at 390x844 — to drive it in Playwright use page.evaluate to scrollIntoView+click. Bottom tab items lack testIDs — navigate via direct URL (/, /sales, /history, /shift) instead of clicking text. seed login: maya/Cashier123! pin 123456.",
+  "rca_of_issue": "PaymentSheet button below-fold RCA: sheet contents (header + method tabs + amount field + 4 quick-amount chips + 4x3 numpad + kembalian row + confirm button) total height exceeds ~844px viewport height. The sheet currently sizes content with fixed layout instead of a ScrollView, so the last Pressable/TouchableOpacity (Konfirmasi) ends up outside the visible region. Fix: wrap the sheet body in a ScrollView (with contentContainerStyle paddingBottom for safe-area) and/or use a sticky footer for the Konfirmasi button. Reproduction: login → Kasir → tap any product → tap Bayar → on a 390x844 viewport the Konfirmasi button is not visible. Mitigation already exercised in tests via JS scrollIntoView+click."
+}

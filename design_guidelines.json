@@ -1,0 +1,137 @@
+{
+  "app_name": "SmartPOS",
+  "theme_and_archetype": {
+    "domain": "POS / F&B (Cafe/Coffee Shop)",
+    "archetype": "Functional, High-Contrast Swiss adapted for quick POS operations",
+    "description": "SmartPOS prioritizes speed, high readability, and one-handed tablet operations. Features massive tap targets, clear status indicators, and distinct zones for navigation, selection, and checkout."
+  },
+  "color_tokens": {
+    "light": {
+      "primary": "#3B5BAD",
+      "primary_600": "#34509A",
+      "primary_700": "#2B4382",
+      "background": "#F4F6FA",
+      "surface": "#E4E8F0",
+      "text": "#232323",
+      "success": "#1F9D57",
+      "success_bg": "#E7F6EE",
+      "danger": "#D64545",
+      "danger_bg": "#FBEAEA",
+      "info": "#2F74C0"
+    },
+    "dark": {
+      "primary": "#3B5BAD",
+      "primary_600": "#34509A",
+      "primary_700": "#2B4382",
+      "background": "#0F1320",
+      "surface": "#2C3346",
+      "text": "#FFFFFF",
+      "success": "#1F9D57",
+      "success_bg": "#16321F",
+      "danger": "#D64545",
+      "danger_bg": "#34191A",
+      "info": "#2F74C0"
+    }
+  },
+  "typography": {
+    "font_family": {
+      "body": "Plus Jakarta Sans",
+      "display": "Baloo 2"
+    },
+    "scale": {
+      "h1": { "size": "48px", "font": "Baloo 2", "weight": "700", "line_height": "56px" },
+      "h2": { "size": "32px", "font": "Baloo 2", "weight": "700", "line_height": "40px" },
+      "h3": { "size": "24px", "font": "Baloo 2", "weight": "600", "line_height": "32px" },
+      "h4": { "size": "20px", "font": "Plus Jakarta Sans", "weight": "700", "line_height": "28px" },
+      "body_large": { "size": "18px", "font": "Plus Jakarta Sans", "weight": "500", "line_height": "26px" },
+      "body_base": { "size": "16px", "font": "Plus Jakarta Sans", "weight": "400", "line_height": "24px" },
+      "body_small": { "size": "14px", "font": "Plus Jakarta Sans", "weight": "400", "line_height": "20px" },
+      "caption": { "size": "12px", "font": "Plus Jakarta Sans", "weight": "600", "line_height": "16px", "letter_spacing": "0.5px", "text_transform": "uppercase" }
+    }
+  },
+  "spacing_and_radius": {
+    "spacing": {
+      "xs": "4px",
+      "sm": "8px",
+      "md": "12px",
+      "lg": "16px",
+      "xl": "24px",
+      "2xl": "32px",
+      "3xl": "48px"
+    },
+    "radius": {
+      "xs": "6px",
+      "sm": "9px",
+      "md": "13px",
+      "lg": "18px",
+      "xl": "24px",
+      "pill": "999px"
+    }
+  },
+  "component_patterns": {
+    "buttons": {
+      "primary_massive": { "bg": "primary", "text": "white", "radius": "lg", "padding": "xl", "font_size": "body_large", "weight": "bold", "min_height": "64px", "notes": "Used for Bayar / Pay buttons. High contrast, easy to hit blindly." },
+      "secondary": { "bg": "surface", "text": "text", "radius": "md", "padding": "lg" },
+      "danger": { "bg": "danger_bg", "text": "danger", "radius": "md", "padding": "lg" }
+    },
+    "cards": {
+      "default": { "bg": "surface", "radius": "lg", "padding": "lg", "shadow": "none", "border": "1px solid rgba(0,0,0,0.05)" },
+      "product_card": { "radius": "lg", "image_ratio": "1:1", "notes": "Image top (emoji or base64 placeholder), title & price bottom. Includes absolute positioned badge for 'Habis' or 'Best'." }
+    },
+    "chips": {
+      "filter": { "radius": "pill", "padding": "8px 16px", "active_bg": "primary", "inactive_bg": "surface", "active_text": "white", "inactive_text": "text" }
+    },
+    "inputs": {
+      "search": { "radius": "pill", "bg": "surface", "padding": "12px 24px", "icon": "left", "height": "48px" }
+    },
+    "keypad": {
+      "numeric": { "button_radius": "pill", "size": "80x80 on tablet", "bg": "surface", "text_font": "Baloo 2", "text_size": "32px" }
+    },
+    "bottom_sheet": {
+      "radius": "24px 24px 0 0", "bg": "background", "backdrop": "rgba(0,0,0,0.5)", "notes": "Used for Payment, Hold, Customer selection."
+    },
+    "modal": {
+      "receipt": { "radius": "18px", "bg": "background", "width": "400px", "notes": "Thermal print preview style. Monospace text for receipt body. Includes Print, WhatsApp, Email actions." }
+    }
+  },
+  "layout_strategies": {
+    "login_pin": {
+      "tablet": "Split screen: Left 50% brand blue background with logo/greeting. Right 50% white/dark bg with 6-digit PIN dots and Numeric Keypad.",
+      "mobile": "Single column: Logo top, 6-digit PIN dots center, Numeric Keypad bottom."
+    },
+    "dashboard": {
+      "structure": "Hero card 'Penjualan Hari Ini' (big number in Baloo 2), 'Shift Aktif' card, 'Sinkronisasi' queue status card. Below: 4 Quick Action grid (Aksi Cepat). Right or bottom: 'Terlaris Hari Ini' list."
+    },
+    "pos_sales": {
+      "tablet": "3-Pane Layout. Left: Nav rail. Center (flex-1): Search + Scan + Categories + 4-col Product Grid. Right (350px): Cart rail (Pesanan, add customer, line items, totals, huge Bayar button).",
+      "mobile": "1-Column Fallback. Center view with FAB or bottom fixed bar for Cart summary and Checkout button."
+    }
+  },
+  "icons_and_media": {
+    "icons": "Use @expo/vector-icons (Feather or MaterialCommunityIcons). NO emojis for UI icons.",
+    "product_images": "Use high-contrast pastel background views with a centralized emoji (e.g., ☕, 🥐, 🍰, 🍔) or base64 color placeholders imitating F&B items to match the eAZE screenshot vibe."
+  },
+  "testing": {
+    "requirements": "All interactive elements (buttons, inputs, cart items, categories) MUST include a 'testID' (for React Native) or 'data-testid' (for Web/DOM) attribute for automated testing. Format: kebab-case, role-based. E.g., 'bayar-submit-button', 'pin-keypad-1', 'category-kopi-chip'."
+  },
+  "copywriting": {
+    "language": "Indonesian",
+    "key_terms": {
+      "Dashboard": "Beranda",
+      "Sales": "Kasir",
+      "Customers": "Pelanggan",
+      "History": "Riwayat",
+      "Inventory": "Stok",
+      "Sync": "Sinkron",
+      "Pay": "Bayar",
+      "Hold": "Tahan / Ditahan",
+      "Empty Cart": "Keranjang kosong",
+      "Quick Actions": "Aksi Cepat",
+      "Top Sellers": "Terlaris Hari Ini",
+      "Today's Sales": "Penjualan Hari Ini",
+      "Active Shift": "Shift Aktif",
+      "Search": "Cari produk/SKU/barcode"
+    }
+  },
+  "instructions_to_main_agent": "Ensure 'data-testid' or 'testID' is correctly implemented across the app. Strict enforcement of Light/Dark modes using defined surface and background variables. Prioritize massive touch targets inside the POS."
+}
