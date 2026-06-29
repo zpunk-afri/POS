@@ -43,7 +43,7 @@ class QrisCredentialsRequest(BaseModel):
     base_url: str = Field(..., min_length=8, max_length=256)
     client_id: str = Field(..., min_length=4, max_length=128)
     client_secret: str = Field(..., min_length=8, max_length=512)
-    private_key_pem: str = Field(..., min_length=64)
+    private_key_pem: str = Field(..., min_length=1)
     partner_id: Optional[str] = Field(None, max_length=128)
     channel_id: Optional[str] = Field(None, max_length=128)
     merchant_id: Optional[str] = Field(None, max_length=64)
@@ -67,16 +67,32 @@ class IntegrationStatusResponse(BaseModel):
 
 # ---------- Endpoints ----------
 def _upsert_credential(db: Session, tenant_id: str, secret_name: str, plaintext: bytes) -> None:
-    """Replace any active credential with the same (tenant, integration, secret_name)."""
+    """Replace any active credential with the same (tenant, integration, secret_name).
+
+    The Credential table has a UniqueConstraint over (tenant_id, integration_code,
+    secret_name, is_active) — meaning rotation can't rely on flipping is_active
+    alone (a previous deactivated row would still collide). We therefore HARD
+    DELETE prior inactive rows before deactivating the current row, then insert
+    the new active row.
+    """
     integration_code = "SNAP_QRIS"
     aad = f"{integration_code}:{secret_name}".encode("utf-8")
     ciphertext = encrypt_secret(plaintext, aad)
+    # Purge prior inactive history to avoid the (tenant, integ, name, is_active=false) collision.
+    db.query(Credential).filter(
+        Credential.tenant_id == tenant_id,
+        Credential.integration_code == integration_code,
+        Credential.secret_name == secret_name,
+        Credential.is_active.is_(False),
+    ).delete(synchronize_session=False)
+    # Deactivate the currently active row (if any).
     db.query(Credential).filter(
         Credential.tenant_id == tenant_id,
         Credential.integration_code == integration_code,
         Credential.secret_name == secret_name,
         Credential.is_active.is_(True),
     ).update({"is_active": False, "rotated_at": datetime.now(timezone.utc)}, synchronize_session=False)
+    db.flush()
     db.add(Credential(
         tenant_id=tenant_id,
         integration_code=integration_code,
