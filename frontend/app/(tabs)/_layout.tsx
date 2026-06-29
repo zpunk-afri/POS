@@ -37,6 +37,7 @@ export default function TabsLayout() {
         name="sales"
         options={{
           title: "Kasir",
+          tabBarButtonTestID: "tab-kasir",
           tabBarIcon: ({ color, size }) => <Ionicons name="cart" size={size} color={color} />,
         }}
       />
@@ -44,6 +45,7 @@ export default function TabsLayout() {
         name="dashboard"
         options={{
           title: "Beranda",
+          tabBarButtonTestID: "tab-dashboard",
           tabBarIcon: ({ color, size }) => <Ionicons name="home" size={size} color={color} />,
         }}
       />
@@ -51,6 +53,7 @@ export default function TabsLayout() {
         name="history"
         options={{
           title: "Riwayat",
+          tabBarButtonTestID: "tab-history",
           tabBarIcon: ({ color, size }) => <Ionicons name="receipt" size={size} color={color} />,
         }}
       />
@@ -58,6 +61,7 @@ export default function TabsLayout() {
         name="shift"
         options={{
           title: "Shift",
+          tabBarButtonTestID: "tab-shift",
           tabBarIcon: ({ color, size }) => <Ionicons name="time" size={size} color={color} />,
         }}
       />

@@ -14,6 +14,7 @@ import { useCart } from "@/src/cart/CartContext";
 import { useAuth } from "@/src/auth/AuthContext";
 import { formatRp } from "@/src/utils/format";
 import { printReceipt, shareReceipt, methodLabel } from "@/src/utils/receipt";
+import { enqueueSale, isNetworkError, pendingSalesCount, flushOfflineQueue } from "@/src/utils/offline-queue";
 
 type PayMethod = "cash" | "qris" | "split";
 type SplitMethod = "cash" | "qris" | "transfer" | "ewallet";
@@ -41,6 +42,13 @@ export default function SalesScreen() {
   const [showHolds, setShowHolds] = useState(false);
   const [showPayment, setShowPayment] = useState(false);
   const [lastSale, setLastSale] = useState<Sale | null>(null);
+  const [pendingCount, setPendingCount] = useState<number>(0);
+  const [syncing, setSyncing] = useState(false);
+  const [offlineToast, setOfflineToast] = useState<string | null>(null);
+
+  const refreshPending = useCallback(async () => {
+    setPendingCount(await pendingSalesCount());
+  }, []);
 
   const loadCatalog = useCallback(async () => {
     setLoading(true);
@@ -61,7 +69,35 @@ export default function SalesScreen() {
   }, []);
 
   useEffect(() => { loadCatalog(); }, [loadCatalog]);
-  useFocusEffect(useCallback(() => { shiftApi.active().then(setShift).catch(() => {}); }, []));
+  useFocusEffect(useCallback(() => { shiftApi.active().then(setShift).catch(() => {}); refreshPending(); }, [refreshPending]));
+
+  // Periodic auto-flush of the offline queue while sales screen is mounted.
+  useEffect(() => {
+    refreshPending();
+    const t = setInterval(async () => {
+      const n = await pendingSalesCount();
+      if (n > 0) {
+        await flushOfflineQueue().catch(() => {});
+        await refreshPending();
+      }
+    }, 30000);
+    return () => clearInterval(t);
+  }, [refreshPending]);
+
+  async function manualSync() {
+    if (syncing) return;
+    setSyncing(true);
+    setOfflineToast(null);
+    try {
+      const r = await flushOfflineQueue();
+      await refreshPending();
+      if (r.pushed === 0) setOfflineToast("Tidak ada antrian");
+      else if (r.remaining === 0) setOfflineToast(`Berhasil sync ${r.synced + r.duplicate} pesanan`);
+      else setOfflineToast(`${r.synced + r.duplicate} sync, ${r.remaining} masih offline`);
+    } finally {
+      setSyncing(false);
+    }
+  }
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -131,15 +167,95 @@ export default function SalesScreen() {
       tax_mode: "exclusive",
       payments,
     };
-    const sale = await salesApi.create(payload, idem);
-    setLastSale(sale);
-    clear();
-    setShowPayment(false);
+    try {
+      const sale = await salesApi.create(payload, idem);
+      setLastSale(sale);
+      clear();
+      setShowPayment(false);
+    } catch (e: any) {
+      if (isNetworkError(e)) {
+        // Offline / 5xx — persist and synthesize a local pending receipt so the
+        // kasir can still hand a struk to the customer. The next /sync/push
+        // will materialize it on the server with the same idempotency key.
+        await enqueueSale(idem, payload);
+        await refreshPending();
+        const subtotal = lines.reduce((a, l) => a + l.qty * l.product.price - l.discount, 0);
+        const tax = Math.round(subtotal * 0.11);
+        const total = subtotal + tax;
+        const paid = payments.reduce((a, p) => a + p.amount, 0);
+        const pending: Sale = {
+          id: `pending-${idem}`,
+          offline_id,
+          receipt_no: `OFFLINE-${idem.slice(0, 8).toUpperCase()}`,
+          outlet_id: user!.outlet_id ?? "",
+          shift_id: s.id,
+          cashier_id: user!.id,
+          customer_id: null,
+          subtotal,
+          discount_total: 0,
+          tax_total: tax,
+          total,
+          paid_total: paid,
+          change_amount: Math.max(0, paid - total),
+          tax_mode: "exclusive",
+          status: "pending_sync",
+          created_at: new Date().toISOString(),
+          items: lines.map((l) => ({
+            id: l.product.id,
+            product_id: l.product.id,
+            product_name: l.product.name,
+            qty: l.qty,
+            unit_price: l.product.price,
+            discount: l.discount,
+            line_total: l.qty * l.product.price - l.discount,
+            note: null,
+          })),
+          payments: payments.map((p, i) => ({
+            id: `pending-pay-${i}`,
+            method: p.method,
+            amount: p.amount,
+            reference_no: p.reference_no ?? null,
+            qr_content: null,
+            settlement_status: "pending",
+            paid_at: new Date().toISOString(),
+          })),
+        };
+        setLastSale(pending);
+        clear();
+        setShowPayment(false);
+        setOfflineToast("Offline — pesanan disimpan, sync otomatis saat online");
+      } else {
+        throw e;
+      }
+    }
   }
 
   // ----- Render -----
   return (
     <SafeAreaView edges={["top"]} style={[styles.root, { backgroundColor: theme.background }]}>
+      {(pendingCount > 0 || offlineToast) && (
+        <View testID="offline-banner" style={[styles.offlineBanner, { backgroundColor: pendingCount > 0 ? "#FFF4D6" : theme.successBg, borderColor: theme.border }]}>
+          <Ionicons name={pendingCount > 0 ? "cloud-offline-outline" : "checkmark-circle-outline"} size={18} color={pendingCount > 0 ? "#B66B00" : theme.success} />
+          <Text testID="offline-banner-text" style={{ flex: 1, color: theme.text, fontSize: 13, fontWeight: "600" }}>
+            {pendingCount > 0 ? `${pendingCount} pesanan menunggu sync` : offlineToast}
+          </Text>
+          {pendingCount > 0 && (
+            <Pressable testID="offline-sync-btn" disabled={syncing} onPress={manualSync} style={[styles.syncBtn, { borderColor: theme.border, opacity: syncing ? 0.6 : 1 }]}>
+              {syncing
+                ? <ActivityIndicator size="small" color={theme.text} />
+                : <>
+                    <Ionicons name="refresh" size={14} color={theme.text} />
+                    <Text style={{ color: theme.text, fontWeight: "700", fontSize: 12 }}>Sync</Text>
+                  </>}
+            </Pressable>
+          )}
+          {offlineToast && pendingCount === 0 && (
+            <Pressable testID="offline-toast-dismiss" onPress={() => setOfflineToast(null)}>
+              <Ionicons name="close" size={16} color={theme.textMuted} />
+            </Pressable>
+          )}
+        </View>
+      )}
       <View style={[styles.container, isTablet && styles.containerTablet]}>
         {/* LEFT - Product area */}
         <View style={styles.leftPane}>
@@ -643,6 +759,17 @@ function ReceiptRow({ label, value, bold, theme, testID }: { label: string; valu
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  offlineBanner: {
+    flexDirection: "row", alignItems: "center", gap: spacing.sm,
+    paddingHorizontal: spacing.lg, paddingVertical: spacing.sm,
+    marginHorizontal: spacing.lg, marginTop: spacing.sm,
+    borderRadius: radius.md, borderWidth: 1,
+  },
+  syncBtn: {
+    flexDirection: "row", alignItems: "center", gap: 4,
+    paddingHorizontal: spacing.md, paddingVertical: 6,
+    borderRadius: radius.md, borderWidth: 1,
+  },
   container: { flex: 1, flexDirection: "column" },
   containerTablet: { flexDirection: "row" },
   leftPane: { flex: 1, padding: spacing.lg, gap: spacing.md },

@@ -19,6 +19,7 @@ from routers.feature_routers import (
     catalog_router, sales_router, shift_router, customer_router,
     payment_router, sync_router, dashboard_router,
 )
+from routers.admin_router import admin_router
 from scripts import seed as seed_script
 
 
@@ -115,3 +116,4 @@ app.include_router(customer_router)
 app.include_router(payment_router)
 app.include_router(sync_router)
 app.include_router(dashboard_router)
+app.include_router(admin_router)

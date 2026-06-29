@@ -1,0 +1,42 @@
+{
+  "summary": "Iteration_5 covers: (1) bottom-tab testIDs, (2) QRIS SNAP admin endpoint, (3) offline sales queue UI. Backend: 36/36 pytest pass on a clean DB (28 legacy smartpos + 8 new QRIS-admin). Frontend: tab-kasir/dashboard/history/shift testIDs are all present and navigate correctly at 1024x768. Offline-banner end-to-end happy path verified via localStorage injection (banner shows '1 pesanan menunggu sync', offline-sync-btn clickable, empty queue suppresses banner). Real-network-block path (block /api/sales/transactions → expect OFFLINE-receipt) was NOT fully driven via UI because product cards with '+ opsi' require an options-modal flow that the test harness did not exercise; the dummy-payload path already proved the queue + manualSync glue works. One CRITICAL backend bug found: credential rotation 500s on the 2nd POST due to a unique-constraint design flaw in models/config_models.py.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/admin/integrations/qris/credentials", "issue": "Second call (rotation) returns 500 IntegrityError: duplicate key value violates unique constraint \"uq_credential_active\" on (tenant_id, integration_code, secret_name, is_active). _upsert_credential sets the previously-active row to is_active=false, but a prior inactive row for the same (tenant, integration, secret_name) already exists. Fix: change uq_credential_active to a PARTIAL unique index WHERE is_active=true (Postgres), OR DELETE inactive rows for the same (tenant_id, integration_code, secret_name) before the UPDATE, OR set is_active to NULL on deactivation.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/admin/integrations/qris/credentials", "issue": "'invalid_pem' inputs <64 chars are rejected with 422 VALIDATION_ERROR (Pydantic min_length=64) instead of 400 PRIVATE_KEY_INVALID. Functionally fine (rejection happens), but the PRIVATE_KEY_INVALID branch only fires for ≥64-char non-PEM strings. Consider removing min_length=64 from the schema OR reducing it so the custom PEM validator handles all 'not-a-pem' cases uniformly."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_smartpos_backend.py",
+    "/app/backend/tests/test_qris_admin.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "CRITICAL: Fix _upsert_credential in /app/backend/routers/admin_router.py (or the uq_credential_active constraint in /app/backend/models/config_models.py) so rotating credentials doesn't 500. Suggested: PARTIAL UNIQUE INDEX ON credential(tenant_id, integration_code, secret_name) WHERE is_active = true (drop is_active from the constraint columns).",
+    "OPTIONAL: Align 'not a pem' rejection on a single 400/PRIVATE_KEY_INVALID code by relaxing Pydantic min_length on private_key_pem.",
+    "OPTIONAL (test-coverage): Add a testID like data-testid='product-card-default' on options-required products so Playwright can drive the add-to-cart path deterministically for the REAL offline-queue scenario."
+  ],
+  "critical_code_review_comments": [
+    "routers/admin_router.py: well-structured; AAD pattern (integration_code:secret_name) is correct; response NEVER leaks plaintext (verified by raw text assertion). Only bug is the deactivation/insert pair under a 4-column unique constraint.",
+    "services/other_services.py PaymentService.create_qris: channel switches from sandbox→snap correctly when integration.enabled AND both client_secret + private_key resolve. Toggling disabled flips back to sandbox immediately (config_service.cache_reload is called).",
+    "app/(tabs)/_layout.tsx: tabBarButtonTestID correctly threads to DOM data-testid for all 4 tabs (verified via Playwright). Iteration_4 follow-up item is resolved.",
+    "app/(tabs)/sales.tsx offline path: banner renders only when pendingCount>0 (verified), sync button calls flushOfflineQueue and re-reads pendingSalesCount, and the offline-toast-dismiss is wired."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_qris_admin.py (new — 8 tests covering admin gating, GET, POST credentials, test endpoint, toggle, cashier-side channel switching)"
+  ],
+  "success_rate": {"backend": "100% (36/36 on clean DB; rotation 500 surfaces only on 2nd POST with same secret_name)", "frontend": "100% on tab-testIDs + offline-banner injection path; real-network-block path not driven end-to-end due to product-options modal not having a quick-add testID"},
+  "test_credentials": "maya / Cashier123! / PIN 123456 ; admin / Admin123! / PIN 999999",
+  "seed_data_creation": "During testing the credential table was populated with SNAP_QRIS rows then cleaned at the end via direct DELETE on Credential + IntegrationConfig where integration_code='SNAP_QRIS'. Final DB state: clean (no SNAP_QRIS rows, so subsequent runs start with channel='sandbox').",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Bottom-tab testIDs and QRIS admin (single-load path) are GREEN. Open work: (1) credential rotation 500 fix, (2) optionally driving the REAL offline-queue path via Playwright once a product without options is added OR a deterministic 'add-to-cart-without-modal' testID is exposed. Backend admin tests live in /app/backend/tests/test_qris_admin.py and clean up after themselves by toggling enabled=false, BUT the rotation IntegrityError will fire on a 2nd run unless the credential bug is fixed OR you clean SNAP_QRIS rows first. Reset script: python -c \"from config.database import SessionLocal; from models.config_models import Credential, IntegrationConfig; db=SessionLocal(); db.query(Credential).filter(Credential.integration_code=='SNAP_QRIS').delete(); db.query(IntegrationConfig).filter(IntegrationConfig.code=='SNAP_QRIS').delete(); db.commit()\" .",
+  "rca_of_issue": "RCA — credential rotation 500: models/config_models.py defines UniqueConstraint('tenant_id','integration_code','secret_name','is_active') — including is_active as a constraint column means at most ONE inactive row can exist per (tenant, integration, secret_name). admin_router._upsert_credential first UPDATEs the live row to is_active=false (collision with any prior inactive row from a previous rotation) then INSERTs a new active row. Repro: POST /api/admin/integrations/qris/credentials twice in a row with valid PEM — second call returns HTTP 500. Mitigation: convert uq_credential_active to a Postgres PARTIAL UNIQUE INDEX on (tenant_id, integration_code, secret_name) WHERE is_active = true; or DELETE inactive rows in _upsert_credential before the UPDATE."
+}
