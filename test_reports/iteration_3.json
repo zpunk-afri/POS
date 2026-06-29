@@ -1,0 +1,50 @@
+{
+  "summary": "Full e2e regression on SmartPOS at 1024x768. Backend pytest 28/28 PASS. PIN flow, wrong-PIN error, password escape hatch, and correct-PIN -> dashboard all work. Sales/split payment is solid: 3 split chips (cash + qris + transfer) summing to the total are accepted; the sticky Konfirmasi footer is visible WITHOUT scrolling at 1024x768 (y=684, h=60 within 768 viewport). Receipt modal renders receipt_no (e.g. TRX-20260629-752080) with Tunai/QRIS/Transfer Bank labels; receipt-print opens a print popup and shows toast 'Struk dikirim ke printer'; receipt-share triggers download of '<receipt_no>.html' with toast 'Struk dibagikan'; receipt-new-tx closes the modal. Dashboard top-products renders names on a single line (Americano, Caffe Latte) — previous wrap bug is fixed. One real bug found in the PIN-after-logout path: signOut() also nukes the cached-user storage, so reload after dashboard-logout shows the password screen instead of PIN keypad with 'Maya Kusuma'. Workaround in test (clear only tokens) succeeds, proving the PIN UI itself is correct.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "AuthContext.signOut() / api/client.ts clearTokens()",
+        "issue": "clearTokens() also removes USER_KEY ('smartpos.user'), so after tapping dashboard-logout and reloading the app the cached user is gone and index.tsx falls back to password mode instead of the expected PIN keypad with 'Maya Kusuma'. The review_request explicitly expects: 'logout and reload — verify the next render shows the PIN keypad with the cached user'. Reproduced: dashboard -> dashboard-logout -> reload -> login-username-input is visible (no pin-keypad-1, body does not contain 'Maya'). Manual workaround (remove only access/refresh tokens, keep USER_KEY) restores the expected PIN screen, proving the PIN UI itself is correct. Fix: in src/api/client.ts:178 clearTokens(), do NOT removeItem(USER_KEY) — keep the cached user so PIN mode can be the post-logout entry point (the cached user is non-sensitive: id, name, has_pin).",
+        "selector": "[data-testid=\"dashboard-logout\"] -> reload -> expected [data-testid=\"pin-keypad-1\"]",
+        "priority": "HIGH"
+      },
+      {
+        "component": "Receipt modal",
+        "issue": "There is no [data-testid=\"receipt-no\"] element — the receipt number is rendered as plain text inside the modal (TRX-... is present in the DOM, verified by body text), but there is no dedicated testID for it. Optional polish: add testID=\"receipt-no\" to the <Text> showing the receipt number so automated tests can assert on it directly.",
+        "selector": "[data-testid=\"receipt-no\"] (missing)",
+        "priority": "LOW"
+      }
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Bottom tabs", "issues": ["Tabs.Screen still lacks tabBarTestID / data-testid; navigation in tests has to fall back to direct URLs. Carried over from iteration_1."]},
+      {"screen": "Login (split layout)", "issues": ["Brand mark on the left panel still shows a 'Z' glyph; verify intended eAZE logo. Carried over from iteration_1."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/conftest.py",
+    "/app/backend/tests/test_smartpos_backend.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "FIX (HIGH): In /app/frontend/src/api/client.ts, clearTokens() should NOT delete USER_KEY. Move `await storage.removeItem(USER_KEY)` into a separate `forgetUser()` helper and only call it on explicit account-switch, not on signOut. This restores the spec-required behavior of 'logout + reload -> PIN keypad with cached user'.",
+    "Optional: add data-testid=\"receipt-no\" to the receipt number Text in sales.tsx ReceiptModal for easier assertion.",
+    "Optional (carried over): add tabBarTestID / data-testid on bottom tabs."
+  ],
+  "critical_code_review_comments": [
+    "PaymentSheet sticky footer now works at 1024x768 — payment-confirm-btn sits at y=684 inside a 768-tall viewport. iteration_1 HIGH bug resolved.",
+    "Dashboard top-products numberOfLines={1} fix confirmed — names render on one line. iteration_1 MEDIUM bug resolved.",
+    "Split payment correctly distributes total across 3 channels (32.930 + 32.930 + 32.930 = 98.790) and the Konfirmasi button enables when sums match.",
+    "Web receipt fallback (renderReceiptHtml + Blob download via <a download>) works exactly as documented; the share path correctly fires page.expect_download() with filename '<receipt_no>.html'; the print path opens a new window and falls back to window.print().",
+    "signOut clearing cached user is the only real regression of this iteration — single-line code fix."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (28/28 pytest)", "frontend": "~95% — every requested flow works EXCEPT the post-logout PIN pivot which requires the signOut/clearTokens fix above"},
+  "test_credentials": "maya / Cashier123! / PIN 123456 (kasir, Maya Kusuma); admin / Admin123! / PIN 999999 (per /app/memory/test_credentials.md)",
+  "seed_data_creation": "None new. Existing seed used. Test added one live sale during run (TRX-20260629-752080) totaling Rp 98.790 split into 32.930 cash + 32.930 qris + 32.930 transfer (REF-TRX-001).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend = PostgreSQL via supervisor program 'postgresql' — already running. Backend tests live in /app/backend/tests (pytest, 28 cases). Frontend testIDs for split payment: split-method-{cash,qris,transfer,ewallet}, input-{method}, ref-{transfer,ewallet}, amount-{method}, numpad-0..9 + numpad-⌫, payment-confirm-btn. Receipt modal testIDs: receipt-print, receipt-share, receipt-new-tx, receipt-toast (no receipt-no yet). To exercise PIN-after-logout end-to-end you currently MUST avoid dashboard-logout: log in, then in the browser run localStorage.removeItem('smartpos.access_token'); localStorage.removeItem('smartpos.refresh_token'); and reload. Once main agent ships the clearTokens fix, dashboard-logout + reload should also pivot to PIN.",
+  "rca_of_issue": "RCA — PIN keypad missing after logout: AuthContext.signOut() -> authApi.logout() -> clearTokens() (src/api/client.ts:178-182). clearTokens removes ACCESS_TOKEN_KEY, REFRESH_TOKEN_KEY AND USER_KEY. app/index.tsx:44 reads authApi.getCachedUser() to decide between PIN vs password mode; with USER_KEY gone, cached is null and setMode('password') is taken. Repro: 1) login as maya, 2) tap dashboard-logout, 3) reload — expected [data-testid=pin-keypad-1] + 'Maya Kusuma'; observed [data-testid=login-username-input]. Mitigation: split clearTokens into clearSession() (tokens only) for signOut and forgetAccount() (tokens + USER_KEY) for explicit 'switch user'. One-line change: drop the `await storage.removeItem(USER_KEY)` from clearTokens()."
+}
