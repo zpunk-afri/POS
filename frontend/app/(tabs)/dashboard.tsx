@@ -136,11 +136,11 @@ export default function DashboardScreen() {
                         <View style={[styles.rank, { backgroundColor: theme.surfaceAlt }]}>
                           <Text style={[styles.rankText, { color: theme.text }]}>{i + 1}</Text>
                         </View>
-                        <View style={{ flex: 1 }}>
-                          <Text style={[styles.topName, { color: theme.text }]}>{p.name}</Text>
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.topName, { color: theme.text }]}>{p.name}</Text>
                           <Text style={[styles.topMeta, { color: theme.textMuted }]}>{p.qty} terjual</Text>
                         </View>
-                        <Text style={[styles.topPrice, { color: palette.brand }]}>{formatRp(p.revenue)}</Text>
+                        <Text numberOfLines={1} style={[styles.topPrice, { color: palette.brand }]}>{formatRp(p.revenue)}</Text>
                       </View>
                     ))}
                 </View>

@@ -1,0 +1,45 @@
+{
+  "summary": "BLOCKER: PostgreSQL is not installed/running in this environment, so the FastAPI backend cannot start. /api/health returns 502 Bad Gateway via the external preview URL and the entire pytest suite errors out at fixture login (0/28). Because every requested frontend flow (PIN login, password login, /sales add-to-cart, split payment, receipt print/share, dashboard top-products with real data) depends on a live backend + seeded data, frontend e2e testing was halted after confirming the login shell renders at 1024x768. No app-code changes were made (per testing rules — no dep install / no code edits).",
+  "tested_scope": ["backend", "frontend-smoke"],
+  "passed": [
+    "Frontend web bundle loads at 1024x768 and renders the password login form (data-testid=login-username-input + login-submit-button visible, demo block shows maya/Cashier123! + admin/Admin123!)",
+    "Supervisor reports backend + frontend processes RUNNING; expo-web listens on :3000 (verified via ss)",
+    "Test credentials file /app/memory/test_credentials.md exists and matches the requested users (maya/Cashier123!/PIN 123456, admin/Admin123!/PIN 999999)"
+  ],
+  "failed": [
+    {
+      "area": "backend / infrastructure",
+      "issue": "PostgreSQL server is not installed in the runtime container. /etc/postgresql, /var/lib/postgresql, pg_lsclusters and the `postgres` binary are all absent; nothing is listening on :5432. uvicorn keeps restarting via supervisor and the FastAPI app aborts on startup.",
+      "evidence": "supervisor backend.err.log: sqlalchemy.exc.OperationalError: (psycopg2.OperationalError) connection to server at \"localhost\" (127.0.0.1), port 5432 failed: Connection refused ... ERROR: Application startup failed. Exiting. -- `ss -tlnp` shows :3000 (expo) but nothing on :5432 -- `which postgres pg_ctl` returns nothing -- `dpkg -l | grep postgres` empty.",
+      "priority": "HIGH"
+    },
+    {
+      "area": "backend / public API",
+      "issue": "External preview URL returns 502 Bad Gateway for every /api/* path (Cloudflare host-error). All backend smoke checks fail.",
+      "evidence": "curl https://8b55d23d-8784-46aa-a202-7f1689560392.preview.emergentagent.com/api/health -> 502. In-page fetch('/api/health') returns status 502 with Cloudflare \"Bad gateway\" HTML body. Local curl http://localhost:8001/api/health returns 000 (connection refused after the uvicorn worker exits).",
+      "priority": "HIGH"
+    },
+    {
+      "area": "backend / pytest regression",
+      "issue": "/app/backend/tests pytest suite: 8 failed + 20 errors (0/28 pass). All failures collapse to the same root cause — the public API is 502, so even the health probe and the shared `cashier_login` fixture (which the rest of the suite depends on) fail.",
+      "evidence": "tests/test_smartpos_backend.py::TestHealth::test_health_ok -> AssertionError: 502 == 200. TestAuth::test_login_success ERRORS at fixture (login response not 200). Cascading 20 ERRORS through TestAuth/TestCatalog/TestShift/TestSalesTransaction/TestSalesList/TestQris/TestSyncPush/TestShiftClose/TestDashboard/TestEnvelope.",
+      "priority": "HIGH"
+    },
+    {
+      "area": "frontend e2e (deferred, not executed)",
+      "issue": "PIN flow, wrong-PIN inline error, password-mode escape hatch, split-payment chips, sticky Konfirmasi at 1024x768, receipt print/share toasts, and dashboard top-products single-line rendering with real data — none could be exercised because login (and all subsequent screens) require a working /api/auth/login. Login attempts will surface a network error or fail silently; the requested PIN-mode pivot only triggers AFTER a successful first login caches the user, so it is unreachable until the API is back.",
+      "evidence": "Frontend shell renders correctly at 1024x768 but the in-page POST /api/auth/login will hit the same Cloudflare 502 the health probe did.",
+      "priority": "HIGH"
+    }
+  ],
+  "action_items": [
+    "Restore the database: install + start PostgreSQL 15 (the project assumes a local instance on :5432 with user/db smartpos/smartpos per /app/backend/.env), then re-run /app/backend/scripts/seed.py with PYTHONPATH=/app/backend. Without this, ALL frontend flows in this iteration are untestable.",
+    "After Postgres is back, restart supervisor (`sudo supervisorctl restart backend`) and confirm GET /api/health returns 200 from BOTH http://localhost:8001/api/health AND the EXPO_PUBLIC_BACKEND_URL.",
+    "Re-run pytest: `cd /app/backend && PYTHONPATH=/app/backend python -m pytest tests/ -q` and confirm 28/28 pass before re-invoking the testing agent.",
+    "Then re-trigger T1 with the same review_request — PIN flow, split-payment receipt, print/share toasts, and dashboard top-products single-line check still need a real frontend pass at 1024x768."
+  ],
+  "success_rate": {"backend": "0% (0/28 pytest; /api/health 502)", "frontend": "smoke only — login shell renders, no flow exercised"},
+  "retest_needed": true,
+  "full_testing_deferred": true,
+  "note_to_main_agent": "Hard blocker is environmental (missing PostgreSQL), not code. iteration_1.json claims 28/28 passed previously, so the test code is fine — the DB simply isn't up in this run. Per agent rules I did not install packages or edit app code. Please bring the DB up and re-queue testing."
+}

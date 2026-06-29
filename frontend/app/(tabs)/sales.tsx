@@ -13,8 +13,16 @@ import { catalogApi, Category, Product, salesApi, shiftApi, Shift, Sale, genUuid
 import { useCart } from "@/src/cart/CartContext";
 import { useAuth } from "@/src/auth/AuthContext";
 import { formatRp } from "@/src/utils/format";
+import { printReceipt, shareReceipt, methodLabel } from "@/src/utils/receipt";
 
 type PayMethod = "cash" | "qris" | "split";
+type SplitMethod = "cash" | "qris" | "transfer" | "ewallet";
+const SPLIT_METHODS: { key: SplitMethod; label: string; icon: any }[] = [
+  { key: "cash", label: "Tunai", icon: "cash-outline" },
+  { key: "qris", label: "QRIS", icon: "qr-code-outline" },
+  { key: "transfer", label: "Transfer", icon: "swap-horizontal-outline" },
+  { key: "ewallet", label: "E-Wallet", icon: "wallet-outline" },
+];
 
 export default function SalesScreen() {
   const theme = useTheme();
@@ -81,17 +89,30 @@ export default function SalesScreen() {
     }
   }
 
-  async function submitPayment(method: PayMethod, amountCash: number, amountQris: number) {
+  async function submitPayment(method: PayMethod, splits: Record<SplitMethod, number>, references: Record<SplitMethod, string | undefined>) {
     const s = await ensureShift();
     if (!s) return;
     const payments: { method: string; amount: number; reference_no?: string }[] = [];
-    if (method === "cash" || method === "split") {
-      if (amountCash > 0) payments.push({ method: "cash", amount: amountCash });
-    }
-    if (method === "qris" || method === "split") {
-      if (amountQris > 0) {
-        const qris = await paymentApi.createQris(amountQris).catch(() => null);
-        payments.push({ method: "qris", amount: amountQris, reference_no: qris?.reference_no });
+    if (method === "cash") {
+      if (splits.cash > 0) payments.push({ method: "cash", amount: splits.cash });
+    } else if (method === "qris") {
+      if (splits.qris > 0) {
+        const qris = await paymentApi.createQris(splits.qris).catch(() => null);
+        payments.push({ method: "qris", amount: splits.qris, reference_no: qris?.reference_no });
+      }
+    } else {
+      // split: include all non-zero
+      for (const m of ["cash", "qris", "transfer", "ewallet"] as SplitMethod[]) {
+        const amt = splits[m];
+        if (amt <= 0) continue;
+        if (m === "qris") {
+          const qris = await paymentApi.createQris(amt).catch(() => null);
+          payments.push({ method: "qris", amount: amt, reference_no: qris?.reference_no });
+        } else if (m === "cash") {
+          payments.push({ method: "cash", amount: amt });
+        } else {
+          payments.push({ method: m, amount: amt, reference_no: references[m] || undefined });
+        }
       }
     }
     const offline_id = genUuid();
@@ -332,39 +353,75 @@ function Row({ label, value, theme }: { label: string; value: string; theme: any
   );
 }
 
-function PaymentSheet({ totals, onClose, onSubmit, theme }: { totals: { subtotal: number; tax: number; total: number }; onClose: () => void; onSubmit: (m: PayMethod, cash: number, qris: number) => Promise<void>; theme: any }) {
+function PaymentSheet({ totals, onClose, onSubmit, theme }: { totals: { subtotal: number; tax: number; total: number }; onClose: () => void; onSubmit: (m: PayMethod, splits: Record<SplitMethod, number>, references: Record<SplitMethod, string | undefined>) => Promise<void>; theme: any }) {
   const [method, setMethod] = useState<PayMethod>("cash");
-  const [cashStr, setCashStr] = useState(String(totals.total));
-  const [qrisStr, setQrisStr] = useState("0");
+  const [splits, setSplits] = useState<Record<SplitMethod, string>>({
+    cash: String(totals.total), qris: "0", transfer: "0", ewallet: "0",
+  });
+  const [refs, setRefs] = useState<Record<SplitMethod, string>>({
+    cash: "", qris: "", transfer: "", ewallet: "",
+  });
+  const [activeField, setActiveField] = useState<SplitMethod>("cash");
   const [busy, setBusy] = useState(false);
 
-  const cash = parseInt(cashStr || "0", 10) || 0;
-  const qris = parseInt(qrisStr || "0", 10) || 0;
-  const paid = method === "cash" ? cash : method === "qris" ? qris : cash + qris;
+  // When switching to single-method tabs, reset the splits to default
+  useEffect(() => {
+    if (method === "cash") {
+      setSplits({ cash: String(totals.total), qris: "0", transfer: "0", ewallet: "0" });
+      setActiveField("cash");
+    } else if (method === "qris") {
+      setSplits({ cash: "0", qris: String(totals.total), transfer: "0", ewallet: "0" });
+      setActiveField("qris");
+    } else {
+      setSplits({ cash: "0", qris: "0", transfer: "0", ewallet: "0" });
+      setActiveField("cash");
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [method]);
+
+  const numericSplits: Record<SplitMethod, number> = {
+    cash: parseInt(splits.cash || "0", 10) || 0,
+    qris: parseInt(splits.qris || "0", 10) || 0,
+    transfer: parseInt(splits.transfer || "0", 10) || 0,
+    ewallet: parseInt(splits.ewallet || "0", 10) || 0,
+  };
+  const paid = Object.values(numericSplits).reduce((a, b) => a + b, 0);
   const change = paid - totals.total;
   const insufficient = paid < totals.total;
+  // For split, only cash can produce change. Pure cash also gives change.
+  const showChange = !insufficient && (method === "cash" || (method === "split" && numericSplits.cash > 0));
 
-  function appendDigit(field: "cash" | "qris", d: string) {
-    if (field === "cash") {
-      const next = (cashStr === "0" ? "" : cashStr) + d;
-      setCashStr(next.slice(0, 9));
-    } else {
-      const next = (qrisStr === "0" ? "" : qrisStr) + d;
-      setQrisStr(next.slice(0, 9));
-    }
+  function appendDigit(d: string) {
+    setSplits((s) => {
+      const cur = s[activeField];
+      const next = (cur === "0" ? "" : cur) + d;
+      return { ...s, [activeField]: next.slice(0, 9) };
+    });
   }
-  function backspace(field: "cash" | "qris") {
-    if (field === "cash") setCashStr((s) => s.slice(0, -1) || "0");
-    else setQrisStr((s) => s.slice(0, -1) || "0");
+  function backspace() {
+    setSplits((s) => ({ ...s, [activeField]: s[activeField].slice(0, -1) || "0" }));
   }
-
-  const target: "cash" | "qris" = method === "qris" ? "qris" : "cash";
+  function setQuick(amt: number) {
+    setSplits((s) => ({ ...s, [activeField]: String(amt) }));
+  }
 
   async function pay() {
     setBusy(true);
-    try { await onSubmit(method, cash, qris); }
-    finally { setBusy(false); }
+    try {
+      const refMap: Record<SplitMethod, string | undefined> = {
+        cash: undefined,
+        qris: refs.qris || undefined,
+        transfer: refs.transfer || undefined,
+        ewallet: refs.ewallet || undefined,
+      };
+      await onSubmit(method, numericSplits, refMap);
+    } finally { setBusy(false); }
   }
+
+  // Which fields are visible
+  const visibleFields: SplitMethod[] = method === "cash" ? ["cash"]
+    : method === "qris" ? ["qris"]
+    : ["cash", "qris", "transfer", "ewallet"];
 
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
@@ -372,7 +429,11 @@ function PaymentSheet({ totals, onClose, onSubmit, theme }: { totals: { subtotal
         <Pressable style={{ flex: 1 }} onPress={onClose} />
         <View testID="payment-sheet" style={[styles.sheet, { backgroundColor: theme.surface }]}>
           <View style={styles.sheetHandle} />
-          <ScrollView contentContainerStyle={{ gap: spacing.md, paddingBottom: spacing.md }} keyboardShouldPersistTaps="handled">
+          <ScrollView
+            style={{ flexGrow: 0, flexShrink: 1 }}
+            contentContainerStyle={{ gap: spacing.md, paddingBottom: spacing.md }}
+            keyboardShouldPersistTaps="handled"
+          >
             <Text style={[styles.modalTitle, { color: theme.text }]}>Pembayaran</Text>
             <Text style={{ color: palette.brand, fontSize: 32, fontWeight: "800" }}>{formatRp(totals.total)}</Text>
 
@@ -389,22 +450,67 @@ function PaymentSheet({ totals, onClose, onSubmit, theme }: { totals: { subtotal
               ))}
             </View>
 
-            {(method === "cash" || method === "split") && (
-              <View style={[styles.inputBox, { backgroundColor: theme.background, borderColor: theme.border }]}>
-                <Text style={[styles.inputLabel, { color: theme.textMuted }]}>Tunai</Text>
-                <Text style={[styles.inputValue, { color: theme.text }]}>{formatRp(cash)}</Text>
-              </View>
-            )}
-            {(method === "qris" || method === "split") && (
-              <View style={[styles.inputBox, { backgroundColor: theme.background, borderColor: theme.border }]}>
-                <Text style={[styles.inputLabel, { color: theme.textMuted }]}>QRIS</Text>
-                <Text style={[styles.inputValue, { color: theme.text }]}>{formatRp(qris)}</Text>
+            {/* Split mode: chips per method to choose which field is active */}
+            {method === "split" && (
+              <View style={styles.splitChips}>
+                {SPLIT_METHODS.map((sm) => (
+                  <Pressable
+                    key={sm.key}
+                    testID={`split-method-${sm.key}`}
+                    onPress={() => setActiveField(sm.key)}
+                    style={[
+                      styles.splitChip,
+                      {
+                        backgroundColor: activeField === sm.key ? palette.brand : theme.background,
+                        borderColor: activeField === sm.key ? palette.brand : theme.border,
+                      },
+                    ]}
+                  >
+                    <Ionicons name={sm.icon} size={14} color={activeField === sm.key ? "white" : theme.text} />
+                    <Text style={{ color: activeField === sm.key ? "white" : theme.text, fontWeight: "700", fontSize: 12 }}>{sm.label}</Text>
+                  </Pressable>
+                ))}
               </View>
             )}
 
+            {/* Amount inputs */}
+            {visibleFields.map((f) => {
+              const label = SPLIT_METHODS.find((x) => x.key === f)!.label;
+              const isActive = activeField === f;
+              return (
+                <Pressable
+                  key={f}
+                  testID={`input-${f}`}
+                  onPress={() => setActiveField(f)}
+                  style={[
+                    styles.inputBox,
+                    {
+                      backgroundColor: theme.background,
+                      borderColor: isActive ? palette.brand : theme.border,
+                      borderWidth: isActive ? 2 : 1,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.inputLabel, { color: theme.textMuted }]}>{label}</Text>
+                  <Text testID={`amount-${f}`} style={[styles.inputValue, { color: theme.text }]}>{formatRp(numericSplits[f])}</Text>
+                  {(f === "transfer" || f === "ewallet") && (
+                    <TextInput
+                      testID={`ref-${f}`}
+                      value={refs[f]}
+                      onChangeText={(v) => setRefs((r) => ({ ...r, [f]: v }))}
+                      placeholder={f === "transfer" ? "No. Rekening / referensi" : "ID Transaksi / nama e-wallet"}
+                      placeholderTextColor={theme.textMuted}
+                      style={[styles.refInput, { color: theme.text, borderColor: theme.border }]}
+                    />
+                  )}
+                </Pressable>
+              );
+            })}
+
+            {/* Quick amounts populate the active field */}
             <View style={styles.quickAmounts}>
               {[totals.total, 50000, 100000, 200000].map((amt) => (
-                <Pressable key={amt} testID={`quick-amt-${amt}`} onPress={() => target === "cash" ? setCashStr(String(amt)) : setQrisStr(String(amt))} style={[styles.quickAmt, { backgroundColor: theme.background, borderColor: theme.border }]}>
+                <Pressable key={amt} testID={`quick-amt-${amt}`} onPress={() => setQuick(amt)} style={[styles.quickAmt, { backgroundColor: theme.background, borderColor: theme.border }]}>
                   <Text style={{ color: theme.text, fontWeight: "700" }}>{formatRp(amt)}</Text>
                 </Pressable>
               ))}
@@ -412,23 +518,27 @@ function PaymentSheet({ totals, onClose, onSubmit, theme }: { totals: { subtotal
 
             <View style={styles.numpad}>
               {["1","2","3","4","5","6","7","8","9","00","0","⌫"].map((d) => (
-                <Pressable key={d} testID={`numpad-${d}`} onPress={() => d === "⌫" ? backspace(target) : appendDigit(target, d)} style={[styles.numKey, { backgroundColor: theme.background, borderColor: theme.border }]}>
+                <Pressable key={d} testID={`numpad-${d}`} onPress={() => d === "⌫" ? backspace() : appendDigit(d)} style={[styles.numKey, { backgroundColor: theme.background, borderColor: theme.border }]}>
                   <Text style={[styles.numKeyText, { color: theme.text }]}>{d}</Text>
                 </Pressable>
               ))}
             </View>
+          </ScrollView>
 
+          {/* Sticky footer: change + confirm */}
+          <View style={[styles.sheetFooter, { borderTopColor: theme.border, backgroundColor: theme.surface }]}>
             <View style={styles.changeRow}>
-              <Text style={{ color: theme.textMuted, fontSize: 13 }}>{insufficient ? "Kurang" : "Kembalian"}</Text>
+              <Text style={{ color: theme.textMuted, fontSize: 13 }}>
+                {insufficient ? "Kurang bayar" : showChange ? "Kembalian" : "Total dibayar"}
+              </Text>
               <Text testID="payment-change" style={{ color: insufficient ? theme.danger : theme.success, fontSize: 20, fontWeight: "800" }}>
-                {formatRp(Math.abs(change))}
+                {formatRp(insufficient ? totals.total - paid : showChange ? change : paid)}
               </Text>
             </View>
-
             <Pressable testID="payment-confirm-btn" onPress={pay} disabled={insufficient || busy} style={[styles.confirmBtn, { backgroundColor: palette.brand, opacity: (insufficient || busy) ? 0.5 : 1 }]}>
               {busy ? <ActivityIndicator color="white" /> : <Text style={styles.confirmText}>Konfirmasi Pembayaran</Text>}
             </Pressable>
-          </ScrollView>
+          </View>
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -436,6 +546,26 @@ function PaymentSheet({ totals, onClose, onSubmit, theme }: { totals: { subtotal
 }
 
 function ReceiptModal({ sale, onClose, outletName, cashierName, theme }: { sale: Sale; onClose: () => void; outletName: string; cashierName: string; theme: any }) {
+  const [busyAction, setBusyAction] = useState<"print" | "share" | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  async function onPrint() {
+    if (busyAction) return;
+    setBusyAction("print");
+    setToast(null);
+    const r = await printReceipt({ sale, outletName, cashierName });
+    setBusyAction(null);
+    setToast(r.ok ? "Struk dikirim ke printer" : `Gagal cetak: ${r.reason}`);
+  }
+  async function onShare() {
+    if (busyAction) return;
+    setBusyAction("share");
+    setToast(null);
+    const r = await shareReceipt({ sale, outletName, cashierName });
+    setBusyAction(null);
+    setToast(r.ok ? "Struk dibagikan" : `Gagal share: ${r.reason}`);
+  }
+
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose}>
@@ -466,20 +596,31 @@ function ReceiptModal({ sale, onClose, outletName, cashierName, theme }: { sale:
             <ReceiptRow label="PPN" value={formatRp(sale.tax_total)} theme={theme} />
             <ReceiptRow label="Total" value={formatRp(sale.total)} bold theme={theme} />
             {sale.payments.map((p) => (
-              <ReceiptRow key={p.id} label={p.method.toUpperCase()} value={formatRp(p.amount)} theme={theme} />
+              <ReceiptRow key={p.id} label={methodLabel(p.method)} value={formatRp(p.amount)} theme={theme} />
             ))}
             <ReceiptRow label="Kembalian" value={formatRp(sale.change_amount)} theme={theme} />
             <View style={[styles.divider, { borderColor: theme.border }]} />
             <Text style={{ textAlign: "center", color: theme.textMuted, marginTop: spacing.sm }}>Terima kasih! 🙏</Text>
           </View>
+          {toast && (
+            <Text testID="receipt-toast" style={{ textAlign: "center", color: toast.startsWith("Gagal") ? theme.danger : theme.success, fontSize: 12 }}>{toast}</Text>
+          )}
           <View style={styles.receiptActions}>
-            <Pressable testID="receipt-print" style={[styles.receiptBtn, { backgroundColor: theme.background, borderColor: theme.border }]}>
-              <Ionicons name="print-outline" size={18} color={theme.text} />
-              <Text style={{ color: theme.text, fontWeight: "700" }}>Cetak</Text>
+            <Pressable testID="receipt-print" onPress={onPrint} disabled={busyAction !== null} style={[styles.receiptBtn, { backgroundColor: theme.background, borderColor: theme.border, opacity: busyAction ? 0.6 : 1 }]}>
+              {busyAction === "print"
+                ? <ActivityIndicator color={theme.text} />
+                : <>
+                    <Ionicons name="print-outline" size={18} color={theme.text} />
+                    <Text style={{ color: theme.text, fontWeight: "700" }}>Cetak</Text>
+                  </>}
             </Pressable>
-            <Pressable testID="receipt-share" style={[styles.receiptBtn, { backgroundColor: theme.background, borderColor: theme.border }]}>
-              <Ionicons name="share-social-outline" size={18} color={theme.text} />
-              <Text style={{ color: theme.text, fontWeight: "700" }}>Share</Text>
+            <Pressable testID="receipt-share" onPress={onShare} disabled={busyAction !== null} style={[styles.receiptBtn, { backgroundColor: theme.background, borderColor: theme.border, opacity: busyAction ? 0.6 : 1 }]}>
+              {busyAction === "share"
+                ? <ActivityIndicator color={theme.text} />
+                : <>
+                    <Ionicons name="share-social-outline" size={18} color={theme.text} />
+                    <Text style={{ color: theme.text, fontWeight: "700" }}>Share</Text>
+                  </>}
             </Pressable>
             <Pressable testID="receipt-new-tx" onPress={onClose} style={[styles.receiptBtn, { backgroundColor: palette.brand, borderColor: palette.brand }]}>
               <Text style={{ color: "white", fontWeight: "700" }}>Transaksi Baru</Text>
@@ -559,8 +700,27 @@ const styles = StyleSheet.create({
   holdRow: { flexDirection: "row", alignItems: "center", paddingVertical: spacing.md, borderBottomWidth: StyleSheet.hairlineWidth },
   smallBtn: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, borderRadius: radius.md },
 
-  sheet: { borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, padding: spacing.xl, gap: spacing.md, maxHeight: "92%" },
+  sheet: { borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, paddingHorizontal: spacing.xl, paddingTop: spacing.xl, paddingBottom: 0, gap: spacing.md, maxHeight: "92%", flexShrink: 1 },
   sheetHandle: { width: 48, height: 4, borderRadius: 2, backgroundColor: "rgba(0,0,0,0.15)", alignSelf: "center", marginBottom: spacing.sm },
+  sheetFooter: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.xl,
+    marginHorizontal: -spacing.xl,
+    paddingHorizontal: spacing.xl,
+    gap: spacing.sm,
+  },
+  splitChips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  splitChip: {
+    flexDirection: "row", alignItems: "center", gap: 6,
+    paddingHorizontal: spacing.md, paddingVertical: spacing.sm,
+    borderRadius: radius.pill, borderWidth: 1, flexGrow: 1, justifyContent: "center",
+    minWidth: 110,
+  },
+  refInput: {
+    marginTop: spacing.sm, height: 36, borderWidth: 1, borderRadius: radius.md,
+    paddingHorizontal: spacing.md, fontSize: 13,
+  },
   methodTab: { flex: 1, paddingVertical: spacing.md, alignItems: "center", borderRadius: radius.md, borderWidth: 1 },
   inputBox: { padding: spacing.md, borderRadius: radius.md, borderWidth: 1 },
   inputLabel: { fontSize: 12 },
