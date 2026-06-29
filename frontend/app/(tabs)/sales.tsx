@@ -581,7 +581,7 @@ function ReceiptModal({ sale, onClose, outletName, cashierName, theme }: { sale:
             <Text style={[styles.receiptShop, { color: theme.text }]}>eAZE Coffee</Text>
             <Text style={{ textAlign: "center", color: theme.textMuted, fontSize: 12 }}>{outletName}</Text>
             <View style={[styles.divider, { borderColor: theme.border }]} />
-            <ReceiptRow label="No" value={sale.receipt_no} theme={theme} />
+            <ReceiptRow label="No" value={sale.receipt_no} theme={theme} testID="receipt-no" />
             <ReceiptRow label="Tgl" value={new Date(sale.created_at).toLocaleString("id-ID")} theme={theme} />
             <ReceiptRow label="Kasir" value={cashierName} theme={theme} />
             <View style={[styles.divider, { borderColor: theme.border }]} />
@@ -632,11 +632,11 @@ function ReceiptModal({ sale, onClose, outletName, cashierName, theme }: { sale:
   );
 }
 
-function ReceiptRow({ label, value, bold, theme }: { label: string; value: string; bold?: boolean; theme: any }) {
+function ReceiptRow({ label, value, bold, theme, testID }: { label: string; value: string; bold?: boolean; theme: any; testID?: string }) {
   return (
     <View style={{ flexDirection: "row", justifyContent: "space-between", marginTop: 4 }}>
       <Text style={{ color: theme.textMuted, fontWeight: bold ? "700" : undefined }}>{label}</Text>
-      <Text style={{ color: theme.text, fontWeight: bold ? "800" : "500" }}>{value}</Text>
+      <Text testID={testID} style={{ color: theme.text, fontWeight: bold ? "800" : "500" }}>{value}</Text>
     </View>
   );
 }

@@ -176,6 +176,15 @@ async function setTokens(tokens: ApiTokens): Promise<void> {
 }
 
 async function clearTokens(): Promise<void> {
+  // Keep USER_KEY so the next login screen can pivot to PIN keypad with the
+  // cached user. Tokens are sensitive and must be wiped; the cached user
+  // (id/name/has_pin) is non-sensitive UI state. Use forgetAccount() for a
+  // full account switch.
+  await storage.secureRemove(ACCESS_TOKEN_KEY);
+  await storage.secureRemove(REFRESH_TOKEN_KEY);
+}
+
+async function forgetAccount(): Promise<void> {
   await storage.secureRemove(ACCESS_TOKEN_KEY);
   await storage.secureRemove(REFRESH_TOKEN_KEY);
   await storage.removeItem(USER_KEY);
@@ -253,7 +262,10 @@ export const authApi = {
   },
 
   async clearLocal(): Promise<void> {
-    await clearTokens();
+    await forgetAccount();
+  },
+  async forgetAccount(): Promise<void> {
+    await forgetAccount();
   },
 };
 

@@ -1,0 +1,29 @@
+{
+  "summary": "Regression re-test of iteration_3 HIGH bug + receipt-no testID smoke. Both PASS at 1024x768. (1) Post-logout PIN pivot: login as maya/Cashier123! -> dashboard -> dashboard-logout -> reload -> [data-testid=pin-keypad-1] is rendered AND body contains 'Maya Kusuma'; entering PIN 123456 via keypad lands on /dashboard. clearTokens() now only wipes ACCESS/REFRESH tokens, USER_KEY is preserved, and forgetAccount() is exposed for explicit account switch. (2) Receipt receipt-no testID: completed a cash sale (Thai Tea, Rp 31.080) and the receipt modal renders <Text data-testid='receipt-no'>TRX-20260629-433551</Text> which matches /^TRX-\\d{8}-\\d+$/.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Bottom tabs", "issues": ["Tabs.Screen still lacks tabBarTestID / data-testid (carried over from iteration_1; non-blocking)."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_smartpos_backend.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "client.ts: clearTokens() correctly preserves USER_KEY now; forgetAccount() helper added for explicit account switch; authApi.logout -> clearTokens, authApi.clearLocal -> forgetAccount. Cleanly separated concerns.",
+    "sales.tsx ReceiptRow accepts an optional testID and the receipt-no row passes testID='receipt-no' on the value Text — assertion-friendly.",
+    "Console shows a 401 'Token revoked' on the post-logout reload — this is expected (refresh token was revoked server-side); the UI gracefully falls through to login screen with cached user."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "n/a (frontend-only re-test)", "frontend": "100% (2/2 retest items pass)"},
+  "test_credentials": "maya / Cashier123! / PIN 123456",
+  "seed_data_creation": "One live cash sale created during test: TRX-20260629-433551, total Rp 31.080, Tunai Rp 310.801.000 / change Rp 310.769.920 (over-payment via numpad type-in is fine for the smoke).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "iteration_3 HIGH (post-logout PIN pivot) and LOW (receipt-no testID) are both fixed and verified. All other flows (backend 28/28, split payment, sticky Konfirmasi, receipt print/share, dashboard top-products single-line) remain regression-stable from iteration_3. Test creds: maya/Cashier123!/PIN 123456. Receipt modal exposes: receipt-no, receipt-print, receipt-share, receipt-new-tx.",
+  "rca_of_issue": "Resolved. Fix in /app/frontend/src/api/client.ts: clearTokens() (lines 178-185) no longer removes USER_KEY; new forgetAccount() (lines 187-191) removes tokens + USER_KEY. authApi.logout uses clearTokens; authApi.clearLocal and authApi.forgetAccount both call forgetAccount. app/index.tsx still reads authApi.getCachedUser() which now returns the cached user after signOut, so setMode('pin') fires."
+}
